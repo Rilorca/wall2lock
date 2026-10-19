@@ -83,6 +83,66 @@ SNI_XML = """<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspecti
 </node>
 """
 
+DBUSMENU_XML = """<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="com.canonical.dbusmenu">
+    <method name="GetLayout">
+      <arg name="parentId" type="i" direction="in"/>
+      <arg name="recursionDepth" type="i" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="revision" type="u" direction="out"/>
+      <arg name="layout" type="(ia{sv}av)" direction="out"/>
+    </method>
+    <method name="GetGroupProperties">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="properties" type="a(ia{sv})" direction="out"/>
+    </method>
+    <method name="GetProperty">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="name" type="s" direction="in"/>
+      <arg name="value" type="v" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="eventId" type="s" direction="in"/>
+      <arg name="data" type="v" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <method name="EventGroup">
+      <arg name="events" type="a(isvu)" direction="in"/>
+      <arg name="idErrors" type="ai" direction="out"/>
+    </method>
+    <method name="AboutToShow">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="needUpdate" type="b" direction="out"/>
+    </method>
+    <method name="AboutToShowGroup">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="updatesNeeded" type="ai" direction="out"/>
+      <arg name="idErrors" type="ai" direction="out"/>
+    </method>
+    <signal name="ItemsPropertiesUpdated">
+      <arg name="updatedProps" type="a(ia{sv})"/>
+      <arg name="removedProps" type="a(ias)"/>
+    </signal>
+    <signal name="LayoutUpdated">
+      <arg name="revision" type="u"/>
+      <arg name="parent" type="i"/>
+    </signal>
+    <signal name="ItemActivationRequested">
+      <arg name="id" type="i"/>
+      <arg name="timestamp" type="u"/>
+    </signal>
+    <property name="Version" type="u" access="read"/>
+    <property name="TextDirection" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconThemePath" type="as" access="read"/>
+  </interface>
+</node>
+"""
+
 
 def load_settings():
     for path in (SETTINGS_FILE, LEGACY_SETTINGS_FILE):
@@ -160,13 +220,16 @@ def set_startup_enabled(enable: bool):
 
 
 class StatusNotifierManager:
-    """Implementa org.kde.StatusNotifierItem vía Gio.DBus nativo."""
+    """Implementa org.kde.StatusNotifierItem y com.canonical.dbusmenu vía Gio.DBus nativo."""
 
-    def __init__(self, on_activate_cb=None):
-        self.on_activate_cb = on_activate_cb
+    def __init__(self, on_show_gui=None, on_hide_icon=None, on_quit=None):
+        self.on_show_gui = on_show_gui
+        self.on_hide_icon = on_hide_icon
+        self.on_quit = on_quit
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.owner_id = None
-        self.reg_id = None
+        self.sni_reg_id = None
+        self.menu_reg_id = None
         self.service_name = f"org.kde.StatusNotifierItem-{os.getpid()}-wall2lock"
         self._enabled = False
 
@@ -178,16 +241,19 @@ class StatusNotifierManager:
             return
         self._enabled = True
         try:
-            node_info = Gio.DBusNodeInfo.new_for_xml(SNI_XML)
-            interface_info = node_info.interfaces[0]
+            sni_info = Gio.DBusNodeInfo.new_for_xml(SNI_XML).interfaces[0]
+            menu_info = Gio.DBusNodeInfo.new_for_xml(DBUSMENU_XML).interfaces[0]
 
-            def method_call(conn, sender, object_path, interface_name, method_name, parameters, invocation):
-                if method_name in ("Activate", "ContextMenu", "SecondaryActivate"):
-                    if self.on_activate_cb:
-                        GLib.idle_add(self.on_activate_cb)
+            def sni_method_call(conn, sender, object_path, interface_name, method_name, parameters, invocation):
+                if method_name in ("Activate", "SecondaryActivate"):
+                    if self.on_show_gui:
+                        GLib.idle_add(self.on_show_gui)
+                elif method_name == "ContextMenu":
+                    if self.on_show_gui:
+                        GLib.idle_add(self.on_show_gui)
                 invocation.return_value(None)
 
-            def get_property(conn, sender, object_path, interface_name, property_name):
+            def sni_get_property(conn, sender, object_path, interface_name, property_name):
                 props = {
                     "Category": GLib.Variant("s", "ApplicationStatus"),
                     "Id": GLib.Variant("s", "wall2lock"),
@@ -196,7 +262,7 @@ class StatusNotifierManager:
                     "WindowId": GLib.Variant("i", 0),
                     "IconThemePath": GLib.Variant("s", ""),
                     "ItemIsMenu": GLib.Variant("b", False),
-                    "Menu": GLib.Variant("o", "/NO_DBUSMENU"),
+                    "Menu": GLib.Variant("o", "/MenuBar"),
                     "IconName": GLib.Variant("s", "wall2lock"),
                     "IconPixmap": GLib.Variant("a(iiay)", []),
                     "OverlayIconName": GLib.Variant("s", ""),
@@ -211,11 +277,62 @@ class StatusNotifierManager:
                 }
                 return props.get(property_name, None)
 
-            self.reg_id = self.bus.register_object(
+            def menu_method_call(conn, sender, object_path, interface_name, method_name, parameters, invocation):
+                try:
+                    if method_name == "GetLayout":
+                        items = [
+                            (1, {"label": GLib.Variant("s", "Mostrar la GUI"), "enabled": GLib.Variant("b", True), "icon-name": GLib.Variant("s", "window-new-symbolic")}),
+                            (2, {"label": GLib.Variant("s", "Ocultar el icono"), "enabled": GLib.Variant("b", True), "icon-name": GLib.Variant("s", "view-hidden-symbolic")}),
+                            (3, {"label": GLib.Variant("s", "Cerrar el proceso"), "enabled": GLib.Variant("b", True), "icon-name": GLib.Variant("s", "application-exit-symbolic")}),
+                        ]
+                        children = [GLib.Variant("(ia{sv}av)", (item_id, props, [])) for item_id, props in items]
+                        root_props = {"children-display": GLib.Variant("s", "submenu")}
+                        root_layout = (0, root_props, children)
+                        invocation.return_value(GLib.Variant("(u(ia{sv}av))", (1, root_layout)))
+                    elif method_name == "AboutToShow":
+                        invocation.return_value(GLib.Variant("(b)", (False,)))
+                    elif method_name == "Event":
+                        args = parameters.unpack()
+                        item_id = args[0]
+                        if item_id == 1 and self.on_show_gui:
+                            GLib.idle_add(self.on_show_gui)
+                        elif item_id == 2 and self.on_hide_icon:
+                            GLib.idle_add(self.on_hide_icon)
+                        elif item_id == 3 and self.on_quit:
+                            GLib.idle_add(self.on_quit)
+                        invocation.return_value(None)
+                    elif method_name == "EventGroup":
+                        invocation.return_value(GLib.Variant("(ai)", ([],)))
+                    elif method_name == "GetGroupProperties":
+                        invocation.return_value(GLib.Variant("(a(ia{sv}))", ([],)))
+                    else:
+                        invocation.return_value(None)
+                except Exception as e:
+                    logging.error(f"Error en DBusMenu {method_name}: {e}")
+                    invocation.return_error_literal(Gio.dbus_error_quark(), Gio.DBusError.FAILED, str(e))
+
+            def menu_get_property(conn, sender, object_path, interface_name, property_name):
+                props = {
+                    "Version": GLib.Variant("u", 3),
+                    "TextDirection": GLib.Variant("s", "ltr"),
+                    "Status": GLib.Variant("s", "normal"),
+                    "IconThemePath": GLib.Variant("as", []),
+                }
+                return props.get(property_name, None)
+
+            self.sni_reg_id = self.bus.register_object(
                 "/StatusNotifierItem",
-                interface_info,
-                method_call,
-                get_property,
+                sni_info,
+                sni_method_call,
+                sni_get_property,
+                None
+            )
+
+            self.menu_reg_id = self.bus.register_object(
+                "/MenuBar",
+                menu_info,
+                menu_method_call,
+                menu_get_property,
                 None
             )
 
@@ -254,12 +371,18 @@ class StatusNotifierManager:
             except Exception:
                 pass
             self.owner_id = None
-        if self.reg_id is not None:
+        if self.sni_reg_id is not None:
             try:
-                self.bus.unregister_object(self.reg_id)
+                self.bus.unregister_object(self.sni_reg_id)
             except Exception:
                 pass
-            self.reg_id = None
+            self.sni_reg_id = None
+        if self.menu_reg_id is not None:
+            try:
+                self.bus.unregister_object(self.menu_reg_id)
+            except Exception:
+                pass
+            self.menu_reg_id = None
         logging.info("Icono de bandeja desactivado")
 
 
@@ -426,7 +549,11 @@ class Wall2LockApp(Adw.Application):
             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE
         )
         self.window = None
-        self.tray_manager = StatusNotifierManager(on_activate_cb=self.toggle_window_visibility)
+        self.tray_manager = StatusNotifierManager(
+            on_show_gui=self.show_gui,
+            on_hide_icon=self.hide_tray_icon,
+            on_quit=self.quit_app
+        )
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()
@@ -449,6 +576,31 @@ class Wall2LockApp(Adw.Application):
         if not start_minimized:
             self.window.set_visible(True)
             self.window.present()
+
+    def show_gui(self):
+        if not self.window:
+            self.activate_app(start_minimized=False)
+            return
+        self.window.set_visible(True)
+        self.window.present()
+
+    def hide_tray_icon(self):
+        self.tray_manager.disable()
+        settings = load_settings()
+        settings["show_tray"] = False
+        save_settings(settings)
+        if self.window:
+            self.window.settings["show_tray"] = False
+            self.window.updating_ui = True
+            self.window.row_tray.set_active(False)
+            self.window.updating_ui = False
+            self.window.show_toast("Icono de bandeja ocultado")
+
+    def quit_app(self):
+        logging.info("Cerrando proceso Wall2Lock solicitado desde el menú del tray")
+        if self.window:
+            self.window.destroy()
+        self.quit()
 
     def toggle_window_visibility(self):
         if not self.window:

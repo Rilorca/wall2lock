@@ -60,9 +60,19 @@ if [[ -f "$SCRIPT_DIR/assets/wall2lock.png" ]]; then
     for sz in 512 256 128 64 48 32; do
         SZ_DIR="$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps"
         mkdir -p "$SZ_DIR"
-        python3 -c "from PIL import Image; Image.open('$SCRIPT_DIR/assets/wall2lock.png').resize(($sz, $sz)).save('$SZ_DIR/wall2lock.png')" 2>/dev/null || cp -f "$SCRIPT_DIR/assets/wall2lock.png" "$SZ_DIR/wall2lock.png"
-        ln -sf "$SZ_DIR/wall2lock.png" "$SZ_DIR/io.github.rilorca.wall2lock.png"
+        rm -f "$SZ_DIR/io.github.rilorca.wall2lock.png"
+        if command -v rsvg-convert >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/assets/wall2lock.svg" ]]; then
+            rsvg-convert -w $sz -h $sz "$SCRIPT_DIR/assets/wall2lock.svg" -o "$SZ_DIR/wall2lock.png"
+        else
+            python3 -c "from PIL import Image; Image.open('$SCRIPT_DIR/assets/wall2lock.png').resize(($sz, $sz)).save('$SZ_DIR/wall2lock.png')" 2>/dev/null || cp -f "$SCRIPT_DIR/assets/wall2lock.png" "$SZ_DIR/wall2lock.png"
+        fi
+        cp -f "$SZ_DIR/wall2lock.png" "$SZ_DIR/io.github.rilorca.wall2lock.png"
     done
+    if [[ -f "$SCRIPT_DIR/assets/wall2lock.svg" ]]; then
+        mkdir -p "$HOME/.local/share/icons/hicolor/scalable/apps"
+        cp -f "$SCRIPT_DIR/assets/wall2lock.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/wall2lock.svg"
+        cp -f "$SCRIPT_DIR/assets/wall2lock.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/io.github.rilorca.wall2lock.svg"
+    fi
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 fi
 

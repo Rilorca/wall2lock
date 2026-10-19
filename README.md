@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/Desktop-GNOME%20Shell%20(GDM)-brightgreen.svg" alt="GNOME Shell GDM">
   <img src="https://img.shields.io/badge/KDE%20%2F%20SDDM-Verified-brightgreen.svg" alt="KDE SDDM">
   <img src="https://img.shields.io/badge/CPU%20Idle-0.00%25-success.svg" alt="CPU Idle">
-  <img src="https://img.shields.io/badge/Tests-22%2F22%20Passing-brightgreen.svg" alt="Tests 22/22 Passing">
+  <img src="https://img.shields.io/badge/Tests-24%2F24%20Passing-brightgreen.svg" alt="Tests 24/24 Passing">
 </p>
 
 ---

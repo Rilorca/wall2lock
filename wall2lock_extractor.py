@@ -7,6 +7,7 @@ import ctypes
 import subprocess
 import shutil
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageOps
 
@@ -337,7 +338,7 @@ def extract_pkg_texture(pkg_path, output_path):
                                 _, _, fmt, w, h, _, uncomp_sz, comp_sz = struct.unpack('<IIIIIIII', hdr_bytes)
                                 comp_data = content[texb_idx+41:texb_idx+41+comp_sz]
 
-                            if w >= 200 and h >= 200:
+                            if w >= 64 and h >= 64:
                                 dst = ctypes.create_string_buffer(uncomp_sz)
                                 res = lz4_lib.LZ4_decompress_safe(comp_data, dst, comp_sz, uncomp_sz)
                                 if res == uncomp_sz:
@@ -493,12 +494,19 @@ def get_capture_dir():
         return custom
     return os.path.expanduser("~/.local/share/waywallen/captures")
 
-def find_monitor_capture(idx, capture_dir=None):
-    """Find capture file for monitor index in persistent cache or /tmp."""
+def find_monitor_capture(idx, capture_dir=None, max_age_seconds=120):
+    """Find capture file for monitor index in persistent cache or /tmp if not stale."""
     cap_dir = capture_dir or get_capture_dir()
+    now = time.time()
     for d in [cap_dir, "/tmp"]:
         p = os.path.join(d, f"waywallen_capture_{idx}.png")
         if os.path.isfile(p) and os.path.getsize(p) > 0:
+            if max_age_seconds is not None:
+                try:
+                    if (now - os.path.getmtime(p)) > max_age_seconds:
+                        continue
+                except Exception:
+                    continue
             return p
     return None
 
@@ -544,7 +552,11 @@ def compose_multi_monitor(source_image_path, target_gdm_path, monitors, capture_
         if mon_img:
             if mon_img.mode != 'RGB':
                 mon_img = mon_img.convert('RGB')
-            canvas.paste(mon_img, (m['x'], m['y']))
+            # 1. Paste at (m['x'], 0) so top-aligned GDM viewports display full wallpaper without black bars or cutoffs
+            canvas.paste(mon_img, (m['x'], 0))
+            # 2. Also paste at (m['x'], m['y']) if m['y'] != 0 to support custom monitor vertical offsets
+            if m['y'] != 0:
+                canvas.paste(mon_img, (m['x'], m['y']))
 
     canvas.save(target_gdm_path, 'JPEG', quality=100, subsampling=0)
     return True

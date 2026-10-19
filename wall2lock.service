@@ -2,6 +2,7 @@
 Description=Sync active desktop wallpaper to Lockscreen and SDDM/GDM (Wall2Lock)
 After=graphical-session.target
 PartOf=graphical-session.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

@@ -59,6 +59,11 @@ if command -v gsettings >/dev/null 2>&1; then
     ORIG_USER_SAVER=$(gsettings get org.gnome.desktop.screensaver picture-uri 2>/dev/null || true)
 fi
 
+ORIG_KSCREEN=""
+if [[ -f "$HOME/.config/kscreenlockerrc" ]]; then
+    ORIG_KSCREEN=$(cat "$HOME/.config/kscreenlockerrc")
+fi
+
 TEST_TMPDIR="$(mktemp -d)"
 
 cleanup() {
@@ -67,6 +72,9 @@ cleanup() {
         [[ -n "$ORIG_USER_BG" ]] && gsettings set org.gnome.desktop.background picture-uri "$ORIG_USER_BG" 2>/dev/null || true
         [[ -n "$ORIG_USER_DARK" ]] && gsettings set org.gnome.desktop.background picture-uri-dark "$ORIG_USER_DARK" 2>/dev/null || true
         [[ -n "$ORIG_USER_SAVER" ]] && gsettings set org.gnome.desktop.screensaver picture-uri "$ORIG_USER_SAVER" 2>/dev/null || true
+    fi
+    if [[ -n "$ORIG_KSCREEN" ]]; then
+        echo "$ORIG_KSCREEN" > "$HOME/.config/kscreenlockerrc" 2>/dev/null || true
     fi
 }
 trap cleanup EXIT
@@ -817,6 +825,68 @@ print('GUI_TEST_SUCCESS')
         fi
     else
         fail "Archivos GUI" "No se encontró el script ejecutable o el archivo .desktop"
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# Test 22: Detección automática y compatibilidad con Waywallen Flatpak
+# -----------------------------------------------------------------------------
+echo -e "\n${BLUE}Test 22: Detección automática y compatibilidad con Waywallen Flatpak${NC}"
+{
+    MOCK_HOME="$TEST_TMPDIR/mock_flatpak_home"
+    FLATPAK_DIR="$MOCK_HOME/.var/app/org.waywallen.waywallen"
+    mkdir -p "$FLATPAK_DIR/config/waywallen" "$FLATPAK_DIR/data/waywallen" "$MOCK_HOME/.local/share/waywallen"
+
+    cat <<EOF > "$FLATPAK_DIR/config/waywallen/config.toml"
+[global]
+last_wallpaper = "88"
+EOF
+
+    MOCK_FP_DB="$FLATPAK_DIR/data/waywallen/waywallen-v2.db"
+    create_test_db "$MOCK_FP_DB"
+
+    FP_ART="$TEST_TMPDIR/fp_art.jpg"
+    ffmpeg -y -f lavfi -i color=c=purple:s=1920x1080:d=1 -vframes 1 -q:v 2 "$FP_ART" 2>/dev/null
+    sqlite3 "$MOCK_FP_DB" "INSERT INTO library VALUES(1, '$TEST_TMPDIR');"
+    sqlite3 "$MOCK_FP_DB" "INSERT INTO item VALUES(88, 1, 'fp_art.jpg', 'image', 'NULL');"
+
+    FP_OUT="$MOCK_HOME/.local/share/waywallen/current_lock.jpg"
+    FP_SDDM="$TEST_TMPDIR/fp_sddm.jpg"
+    touch "$FP_SDDM"
+
+    HOME="$MOCK_HOME" \
+    SDDM_WALLPAPER="$FP_SDDM" \
+    bash "$SYNC_SCRIPT" >/dev/null 2>&1 || true
+
+    if [[ -f "$FP_OUT" && -f "$FP_SDDM" ]] && file "$FP_OUT" | grep -q "JPEG"; then
+        pass "Detectó y sincronizó correctamente fondo desde entorno Flatpak de Waywallen"
+    else
+        fail "Soporte Flatpak" "Fallo al sincronizar fondo desde ~/.var/app/org.waywallen.waywallen/"
+    fi
+}
+
+# -----------------------------------------------------------------------------
+# Test 23: Descarte de capturas de fotogramas GPU obsoletas (> 120s)
+# -----------------------------------------------------------------------------
+echo -e "\n${BLUE}Test 23: Descarte de capturas de fotogramas GPU obsoletas (> 120s)${NC}"
+{
+    STALE_DIR="$TEST_TMPDIR/stale_caps"
+    mkdir -p "$STALE_DIR"
+    ffmpeg -y -f lavfi -i color=c=yellow:s=640x480:d=1 -vframes 1 -q:v 2 "$STALE_DIR/waywallen_capture_0.png" 2>/dev/null
+    # Simular fecha de hace 1 hora (3600 segundos atrás)
+    touch -d "1 hour ago" "$STALE_DIR/waywallen_capture_0.png"
+
+    STALE_CHECK=$(python3 -c "
+import sys
+sys.path.insert(0, '$REPO_DIR')
+from wall2lock_extractor import find_monitor_capture
+res = find_monitor_capture(0, capture_dir='$STALE_DIR', max_age_seconds=120)
+print('STALE_RESULT:' + str(res))
+")
+    if [[ "$STALE_CHECK" == *"STALE_RESULT:None"* ]]; then
+        pass "Captura de más de 120s descartada exitosamente por obsoleta"
+    else
+        fail "Filtro de capturas obsoletas" "La captura obsoleta fue aceptada incorrectamente: $STALE_CHECK"
     fi
 }
 

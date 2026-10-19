@@ -5,8 +5,42 @@ set -e
 GDM_WALLPAPER="${GDM_WALLPAPER:-/usr/share/backgrounds/waywallen_lock.jpg}"
 SDDM_WALLPAPER="${SDDM_WALLPAPER:-/usr/share/sddm/waywallen_lock.jpg}"
 USER_WALLPAPER="${USER_WALLPAPER:-$HOME/.local/share/waywallen/current_lock.jpg}"
-DB_PATH="${DB_PATH:-$HOME/.local/share/waywallen/waywallen-v2.db}"
-CONFIG_PATH="${CONFIG_PATH:-$HOME/.config/waywallen/config.toml}"
+# Auto-detect Waywallen config & DB (native or Flatpak)
+if [[ -z "${CONFIG_PATH:-}" ]]; then
+    FLATPAK_CONFIG="$HOME/.var/app/org.waywallen.waywallen/config/waywallen/config.toml"
+    NATIVE_CONFIG="$HOME/.config/waywallen/config.toml"
+    if pgrep -f "org.waywallen.waywallen" >/dev/null 2>&1 && [[ -f "$FLATPAK_CONFIG" ]]; then
+        CONFIG_PATH="$FLATPAK_CONFIG"
+    elif [[ -f "$FLATPAK_CONFIG" && -f "$NATIVE_CONFIG" ]]; then
+        if [[ "$FLATPAK_CONFIG" -nt "$NATIVE_CONFIG" ]]; then
+            CONFIG_PATH="$FLATPAK_CONFIG"
+        else
+            CONFIG_PATH="$NATIVE_CONFIG"
+        fi
+    elif [[ -f "$FLATPAK_CONFIG" ]]; then
+        CONFIG_PATH="$FLATPAK_CONFIG"
+    else
+        CONFIG_PATH="$NATIVE_CONFIG"
+    fi
+fi
+
+if [[ -z "${DB_PATH:-}" ]]; then
+    FLATPAK_DB="$HOME/.var/app/org.waywallen.waywallen/data/waywallen/waywallen-v2.db"
+    NATIVE_DB="$HOME/.local/share/waywallen/waywallen-v2.db"
+    if [[ "$CONFIG_PATH" == *".var/app/org.waywallen.waywallen"* ]] && [[ -f "$FLATPAK_DB" ]]; then
+        DB_PATH="$FLATPAK_DB"
+    elif [[ -f "$FLATPAK_DB" && -f "$NATIVE_DB" ]]; then
+        if [[ "$FLATPAK_DB" -nt "$NATIVE_DB" ]]; then
+            DB_PATH="$FLATPAK_DB"
+        else
+            DB_PATH="$NATIVE_DB"
+        fi
+    elif [[ -f "$FLATPAK_DB" ]]; then
+        DB_PATH="$FLATPAK_DB"
+    else
+        DB_PATH="$NATIVE_DB"
+    fi
+fi
 
 # Ensure DBus session bus address is available (crucial for systemd --user services at boot)
 if [[ -z "$DBUS_SESSION_BUS_ADDRESS" ]]; then
@@ -34,11 +68,11 @@ if [[ "${FORCE_ENGINE:-}" == "skwd" ]]; then
     IS_SKWD=1
 elif [[ "${FORCE_ENGINE:-}" == "waywallen" ]]; then
     IS_SKWD=0
-elif [[ "$CONFIG_PATH" != "$HOME/.config/waywallen/config.toml" ]]; then
+elif [[ -n "${CONFIG_PATH:-}" && "$CONFIG_PATH" != "$HOME/.config/waywallen/config.toml" && "$CONFIG_PATH" != "$HOME/.var/app/org.waywallen.waywallen/config/waywallen/config.toml" ]]; then
     # Caller explicitly targeted a specific Waywallen config (e.g. in tests)
     IS_SKWD=0
 elif [[ -f "$CONFIG_PATH" ]]; then
-    if pgrep -x waywallen >/dev/null 2>&1 || systemctl --user is-active --quiet waywallen 2>/dev/null; then
+    if pgrep -x waywallen >/dev/null 2>&1 || pgrep -f "org.waywallen.waywallen" >/dev/null 2>&1 || systemctl --user is-active --quiet waywallen 2>/dev/null; then
         IS_SKWD=0
     elif command -v skwd-helm >/dev/null 2>&1 && pgrep -x skwd-walld >/dev/null 2>&1; then
         IS_SKWD=1

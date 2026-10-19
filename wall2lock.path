@@ -4,6 +4,7 @@ After=graphical-session.target
 
 [Path]
 PathModified=%h/.config/waywallen/config.toml
+PathModified=%h/.var/app/org.waywallen.waywallen/config/waywallen/config.toml
 PathModified=%h/.config/skwd-wall-v2/config.json
 PathModified=%h/.local/share/skwd-wall-v2/wall.sqlite
 PathModified=%h/.config/kscreenlockerrc

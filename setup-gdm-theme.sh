@@ -92,7 +92,7 @@ CSS_RULES="
 #lockDialogGroup {
   background-image: url('file://$GDM_WALLPAPER') !important;
   background-repeat: no-repeat !important;
-  background-size: 100% 100% !important;
+  background-size: cover !important;
   background-position: 0 0 !important;
 }
 "
